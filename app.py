@@ -1,14 +1,15 @@
 
 import streamlit as st
 import chromadb
-import ollama
 import hashlib
 import uuid
+import os
 
-from pypdf import PdfReader
 from io import BytesIO
+from pypdf import PdfReader
 from fastembed import TextEmbedding
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from groq import Groq
 
 
 # --------------------------------------------------
@@ -16,38 +17,33 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 # --------------------------------------------------
 
 st.set_page_config(
-    page_title="Cardiology AI Assistant",
+    page_title="Cardiology Expert Assistant",
     page_icon="❤️",
     layout="wide"
 )
 
 st.markdown("""
 <style>
-    .main {
-        max-width: 1100px;
-        margin: auto;
-    }
-
-    .stChatMessage {
-        border-radius: 12px;
-    }
-
-    section[data-testid="stSidebar"] {
-        background-color: #111827;
-    }
-
-    .main-title {
-        text-align: center;
-        font-size: 34px;
-        font-weight: bold;
-        margin-bottom: 5px;
-    }
-
-    .sub-title {
-        text-align: center;
-        color: #9CA3AF;
-        margin-bottom: 25px;
-    }
+.main {
+    max-width: 1100px;
+    margin: auto;
+}
+.stChatMessage {
+    border-radius: 12px;
+}
+section[data-testid="stSidebar"] {
+    background-color: #111827;
+}
+.main-title {
+    text-align: center;
+    font-size: 34px;
+    font-weight: bold;
+}
+.sub-title {
+    text-align: center;
+    color: #9CA3AF;
+    margin-bottom: 25px;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -73,7 +69,23 @@ chroma_client = create_chroma_client()
 
 
 # --------------------------------------------------
-# 3. INITIALIZE SESSION STATE
+# 3. GET GROQ API KEY
+# --------------------------------------------------
+
+def get_groq_api_key():
+
+    try:
+        key = st.secrets.get("GROQ_API_KEY")
+        if key:
+            return key
+    except Exception:
+        pass
+
+    return os.getenv("GROQ_API_KEY")
+
+
+# --------------------------------------------------
+# 4. INITIALIZE SESSION STATE
 # --------------------------------------------------
 
 if "session_id" not in st.session_state:
@@ -94,6 +106,7 @@ if "pdf_ready" not in st.session_state:
     st.session_state.pdf_ready = False
 
 if "chats" not in st.session_state:
+
     first_chat_id = uuid.uuid4().hex
 
     st.session_state.chats = {
@@ -107,10 +120,11 @@ if "chats" not in st.session_state:
 
 
 # --------------------------------------------------
-# 4. CHAT MANAGEMENT
+# 5. CHAT MANAGEMENT
 # --------------------------------------------------
 
 def create_new_chat():
+
     new_chat_id = uuid.uuid4().hex
 
     st.session_state.chats[new_chat_id] = {
@@ -122,6 +136,7 @@ def create_new_chat():
 
 
 def delete_chat(chat_id):
+
     if chat_id in st.session_state.chats:
         del st.session_state.chats[chat_id]
 
@@ -135,7 +150,7 @@ def delete_chat(chat_id):
 
 
 # --------------------------------------------------
-# 5. PDF PROCESSING
+# 6. PDF PROCESSING
 # --------------------------------------------------
 
 def process_pdf(pdf_bytes):
@@ -150,7 +165,9 @@ def process_pdf(pdf_bytes):
     all_chunks = []
     all_metadata = []
 
-    for page_number, page in enumerate(reader.pages, start=1):
+    for page_number, page in enumerate(
+        reader.pages, start=1
+    ):
 
         page_text = page.extract_text()
 
@@ -160,6 +177,7 @@ def process_pdf(pdf_bytes):
         chunks = splitter.split_text(page_text)
 
         for chunk in chunks:
+
             all_chunks.append(chunk)
 
             all_metadata.append({
@@ -171,7 +189,6 @@ def process_pdf(pdf_bytes):
             "No readable text found in this PDF."
         )
 
-    # Create embeddings in small batches
     embeddings = list(
         embedding_model.embed(
             all_chunks,
@@ -180,10 +197,10 @@ def process_pdf(pdf_bytes):
     )
 
     embeddings = [
-        embedding.tolist() for embedding in embeddings
+        embedding.tolist()
+        for embedding in embeddings
     ]
 
-    # Remove previous PDF collection
     try:
         chroma_client.delete_collection(
             st.session_state.collection_name
@@ -191,13 +208,13 @@ def process_pdf(pdf_bytes):
     except Exception:
         pass
 
-    # Create a new collection
     collection = chroma_client.create_collection(
         name=st.session_state.collection_name
     )
 
     ids = [
-        f"chunk_{i}" for i in range(len(all_chunks))
+        f"chunk_{i}"
+        for i in range(len(all_chunks))
     ]
 
     collection.add(
@@ -211,7 +228,7 @@ def process_pdf(pdf_bytes):
 
 
 # --------------------------------------------------
-# 6. SIDEBAR
+# 7. SIDEBAR
 # --------------------------------------------------
 
 with st.sidebar:
@@ -229,7 +246,6 @@ with st.sidebar:
 
     st.subheader("Your Conversations")
 
-    # Show newest conversations first
     chat_items = list(
         st.session_state.chats.items()
     )[::-1]
@@ -239,6 +255,7 @@ with st.sidebar:
         col1, col2 = st.columns([5, 1])
 
         with col1:
+
             if st.button(
                 chat["title"],
                 key=f"open_{chat_id}",
@@ -248,6 +265,7 @@ with st.sidebar:
                 st.rerun()
 
         with col2:
+
             if st.button(
                 "✕",
                 key=f"delete_{chat_id}"
@@ -279,6 +297,7 @@ with st.sidebar:
             ):
 
                 try:
+
                     collection, pages, chunks = process_pdf(
                         pdf_bytes
                     )
@@ -287,9 +306,7 @@ with st.sidebar:
                     st.session_state.pdf_hash = current_hash
                     st.session_state.pdf_ready = True
 
-                    # Start fresh conversations for a new PDF
                     st.session_state.chats = {}
-
                     create_new_chat()
 
                     st.success("PDF uploaded successfully!")
@@ -300,26 +317,23 @@ with st.sidebar:
                 except Exception as e:
 
                     st.session_state.pdf_ready = False
-
-                    st.error(
-                        f"PDF processing failed: {e}"
-                    )
+                    st.error(f"PDF processing failed: {e}")
 
         else:
             st.success("Your PDF is ready!")
 
     elif st.session_state.pdf_ready:
-        st.info("Your uploaded PDF is ready for this session.")
+        st.info("Your PDF is ready for this session.")
 
     st.divider()
 
-    st.caption("Model: Gemma 3:1B")
+    st.caption("AI Model: GPT-OSS 20B via Groq")
     st.caption("Embeddings: FastEmbed")
-    st.caption("Database: ChromaDB")
+    st.caption("Vector Database: ChromaDB")
 
 
 # --------------------------------------------------
-# 7. MAIN CHAT SCREEN
+# 8. MAIN SCREEN
 # --------------------------------------------------
 
 st.markdown(
@@ -328,19 +342,19 @@ st.markdown(
 )
 
 st.markdown(
-    '<div class="sub-title">Ask questions from your uploaded cardiology PDF</div>',
+    '<div class="sub-title">'
+    'Ask questions from your uploaded cardiology PDF'
+    '</div>',
     unsafe_allow_html=True
 )
 
-
-# Get the active conversation
 active_chat = st.session_state.chats[
     st.session_state.active_chat_id
 ]
 
 
 # --------------------------------------------------
-# 8. DISPLAY OLD MESSAGES
+# 9. DISPLAY PREVIOUS MESSAGES
 # --------------------------------------------------
 
 for message in active_chat["messages"]:
@@ -366,12 +380,11 @@ for message in active_chat["messages"]:
                         )
 
                         st.write(source["text"])
-
                         st.divider()
 
 
 # --------------------------------------------------
-# 9. STARTER QUESTIONS
+# 10. STARTER QUESTIONS
 # --------------------------------------------------
 
 if (
@@ -380,8 +393,6 @@ if (
 ):
 
     st.markdown("### What would you like to know?")
-
-    st.write("Try asking:")
 
     st.write("- What is hypertension?")
     st.write("- Explain coronary artery disease.")
@@ -392,12 +403,12 @@ if (
 if not st.session_state.pdf_ready:
 
     st.info(
-        "Please upload your cardiology PDF from the sidebar to start chatting."
+        "Upload your cardiology PDF from the sidebar to start chatting."
     )
 
 
 # --------------------------------------------------
-# 10. CHAT INPUT AND RAG
+# 11. CHAT INPUT
 # --------------------------------------------------
 
 question = st.chat_input(
@@ -406,93 +417,99 @@ question = st.chat_input(
     else "Upload a PDF to start chatting"
 )
 
+
+# --------------------------------------------------
+# 12. RAG QUESTION ANSWERING
+# --------------------------------------------------
+
 if question and st.session_state.pdf_ready:
 
     active_chat = st.session_state.chats[
         st.session_state.active_chat_id
     ]
 
-    # Set conversation title from first question
-    if not active_chat["messages"]:
+    api_key = get_groq_api_key()
 
-        active_chat["title"] = (
-            question[:35] + "..."
-            if len(question) > 35
-            else question
+    if not api_key:
+
+        st.error(
+            "Groq API key is missing. Add GROQ_API_KEY "
+            "in your Streamlit secrets settings."
         )
 
-    # Save user question
-    active_chat["messages"].append({
-        "role": "user",
-        "content": question
-    })
+    else:
 
-    with st.chat_message("user"):
-        st.markdown(question)
+        if not active_chat["messages"]:
 
-    try:
-
-        # --------------------------------------------------
-        # 11. CREATE QUESTION EMBEDDING
-        # --------------------------------------------------
-
-        query_embedding = list(
-            embedding_model.query_embed(question)
-        )[0].tolist()
-
-
-        # --------------------------------------------------
-        # 12. RETRIEVE RELEVANT CHUNKS
-        # --------------------------------------------------
-
-        collection = st.session_state.collection
-
-        results = collection.query(
-            query_embeddings=[query_embedding],
-            n_results=min(5, collection.count())
-        )
-
-        documents = results["documents"][0]
-        metadatas = results["metadatas"][0]
-
-        context_parts = []
-        sources = []
-
-        for i, document in enumerate(documents):
-
-            page_number = metadatas[i]["page"]
-
-            context_parts.append(
-                f"[Page {page_number}]\n{document}"
+            active_chat["title"] = (
+                question[:35] + "..."
+                if len(question) > 35
+                else question
             )
 
-            sources.append({
-                "page": page_number,
-                "text": document
-            })
+        active_chat["messages"].append({
+            "role": "user",
+            "content": question
+        })
 
-        context = "\n\n".join(context_parts)
+        with st.chat_message("user"):
+            st.markdown(question)
 
+        try:
 
-        # --------------------------------------------------
-        # 13. BUILD MODEL MESSAGES
-        # --------------------------------------------------
+            # Create Groq client
+            groq_client = Groq(api_key=api_key)
 
-        system_prompt = f"""
-You are a helpful Cardiology Expert Assistant.
+            # Create question embedding
+            query_embedding = list(
+                embedding_model.query_embed(question)
+            )[0].tolist()
 
-Answer the user's question using the PDF context below.
+            # Retrieve relevant PDF chunks
+            collection = st.session_state.collection
+
+            results = collection.query(
+                query_embeddings=[query_embedding],
+                n_results=min(5, collection.count())
+            )
+
+            documents = results["documents"][0]
+            metadatas = results["metadatas"][0]
+
+            context_parts = []
+            sources = []
+
+            for i, document in enumerate(documents):
+
+                page_number = metadatas[i]["page"]
+
+                context_parts.append(
+                    f"[Page {page_number}]\n{document}"
+                )
+
+                sources.append({
+                    "page": page_number,
+                    "text": document
+                })
+
+            context = "\n\n".join(context_parts)
+
+            # System instructions
+            system_prompt = f"""
+You are a helpful educational Cardiology AI Assistant.
+
+Answer the user's latest question using the PDF context.
 
 RULES:
 
-1. Use the provided PDF context as your main source.
-2. Explain concepts in simple English.
-3. Give step-by-step explanations when needed.
-4. Use headings and bullet points where useful.
-5. Do not invent medical facts or unsupported details.
-6. If the answer is not available in the PDF, clearly say so.
-7. Distinguish risk factors from complications and symptoms.
-8. Do not diagnose the user or prescribe medicines.
+1. Answer the question only once.
+2. Use simple and clear English.
+3. Explain concepts step by step when needed.
+4. Use headings and bullet points when useful.
+5. Do not invent information.
+6. If information is missing from the PDF, say so.
+7. Keep answers focused and avoid repetition.
+8. Do not diagnose users or prescribe medicines.
 9. This assistant is for educational purposes only.
 
 PDF CONTEXT:
@@ -500,112 +517,105 @@ PDF CONTEXT:
 {context}
 """
 
-        model_messages = [
-            {
-                "role": "system",
-                "content": system_prompt
-            }
-        ]
+            model_messages = [
+                {
+                    "role": "system",
+                    "content": system_prompt
+                }
+            ]
 
-        # Include recent conversation history
-        previous_messages = active_chat["messages"][:-1][-6:]
+            # Add recent conversation history
+            previous_messages = (
+                active_chat["messages"][:-1][-6:]
+            )
 
-        for old_message in previous_messages:
+            for old_message in previous_messages:
 
+                model_messages.append({
+                    "role": old_message["role"],
+                    "content": old_message["content"]
+                })
+
+            # Add latest question
             model_messages.append({
-                "role": old_message["role"],
-                "content": old_message["content"]
+                "role": "user",
+                "content": question
             })
 
-        # Add current question
-        model_messages.append({
-            "role": "user",
-            "content": question
-        })
+            # Generate streaming answer
+            with st.chat_message("assistant"):
 
+                answer_placeholder = st.empty()
+                full_answer = ""
 
-        # --------------------------------------------------
-        # 14. GENERATE STREAMING ANSWER
-        # --------------------------------------------------
-
-        with st.chat_message("assistant"):
-
-            answer_placeholder = st.empty()
-
-            full_answer = ""
-
-            with st.spinner("Gemma is thinking..."):
-
-                response = ollama.chat(
-                    model="gemma3:1b",
+                stream = groq_client.chat.completions.create(
+                    model="openai/gpt-oss-20b",
                     messages=model_messages,
+                    temperature=0.2,
+                    max_completion_tokens=1200,
                     stream=True
                 )
 
-                for chunk in response:
+                for chunk in stream:
 
-                    content = chunk["message"]["content"]
-
-                    full_answer += content
-
-                    answer_placeholder.markdown(
-                        full_answer + "▌"
+                    content = (
+                        chunk.choices[0].delta.content
                     )
 
-            answer_placeholder.markdown(full_answer)
+                    if content:
+                        full_answer += content
 
-            # Display sources
-            if sources:
-
-                with st.expander("View PDF Sources"):
-
-                    for i, source in enumerate(
-                        sources, start=1
-                    ):
-
-                        st.markdown(
-                            f"**Source {i} — Page {source['page']}**"
+                        answer_placeholder.markdown(
+                            full_answer + "▌"
                         )
 
-                        st.write(source["text"])
+                answer_placeholder.markdown(full_answer)
 
-                        st.divider()
+                if sources:
 
+                    with st.expander("View PDF Sources"):
 
-        # --------------------------------------------------
-        # 15. SAVE ASSISTANT ANSWER
-        # --------------------------------------------------
+                        for i, source in enumerate(
+                            sources, start=1
+                        ):
 
-        active_chat["messages"].append({
-            "role": "assistant",
-            "content": full_answer,
-            "sources": sources
-        })
+                            st.markdown(
+                                f"**Source {i} — Page {source['page']}**"
+                            )
 
+                            st.write(source["text"])
+                            st.divider()
 
-    except Exception as e:
+            # Save assistant response
+            active_chat["messages"].append({
+                "role": "assistant",
+                "content": full_answer,
+                "sources": sources
+            })
 
-        error_message = (
-            f"Sorry, something went wrong: {str(e)}"
-        )
+        except Exception as e:
 
-        with st.chat_message("assistant"):
-            st.error(error_message)
+            error_message = (
+                f"Sorry, something went wrong: {str(e)}"
+            )
 
-        active_chat["messages"].append({
-            "role": "assistant",
-            "content": error_message,
-            "sources": []
-        })
+            with st.chat_message("assistant"):
+                st.error(error_message)
+
+            active_chat["messages"].append({
+                "role": "assistant",
+                "content": error_message,
+                "sources": []
+            })
 
 
 # --------------------------------------------------
-# 16. FOOTER
+# 13. FOOTER
 # --------------------------------------------------
 
 st.divider()
 
 st.caption(
-    "Educational purpose only. This AI assistant is not a substitute "
-    "for professional medical advice, diagnosis, or treatment."
+    "Educational purpose only. This AI assistant is not a "
+    "substitute for professional medical advice, diagnosis, or treatment."
 )
