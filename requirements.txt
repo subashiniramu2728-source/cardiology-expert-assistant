@@ -1,0 +1,6 @@
+streamlit
+chromadb
+ollama
+pypdf
+fastembed
+langchain-text-splitters
